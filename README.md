@@ -29,6 +29,16 @@ npm run preview
 - `src/schedule.ts`에서 과목 순서, 종류, 소요 시간을 관리합니다.
 - `src/timer.ts`에서 시작 시각과 구간별 정지 시간을 바탕으로 현재 구간과 예상 시각을 계산합니다.
 
+## Android Chrome에서 설치
+
+1. [소유자 전용 타이머](https://suneung-sibal-timer.jammybaron33.chatgpt.site)를 Chrome에서 열고 이 사이트의 소유자 계정으로 로그인합니다.
+2. **앱 설치**를 누릅니다. 설치 창이 열리지 않으면 Chrome의 **⋮ → 앱 설치** 또는 **홈 화면에 추가 → 설치**를 선택합니다.
+3. **오프라인 사용 가능**이 표시된 뒤 홈 화면의 **수능 타이머** 아이콘으로 실행할 수 있습니다.
+
+한 번 준비가 끝나면 연결 없이 시간표를 보고 타이머를 사용할 수 있습니다. 사이트 데이터를 지우거나 브라우저가 캐시를 비우면 온라인에서 다시 준비해야 합니다. 연결이 있을 때는 호스트의 로그인 및 권한 확인이 적용됩니다.
+
+**업데이트 가능**이 표시되면 **업데이트 적용**을 눌러 진행 상태를 저장하고 새 버전으로 다시 열 수 있습니다. 브라우저 탭과 설치된 앱은 같은 Chrome 프로필과 주소에서 설정과 진행 상태를 공유합니다.
+
 ## GitHub Pages 배포
 
 1. 저장소의 기본 브랜치에 앱 코드와 `.github/workflows/pages.yml`을 올립니다.
@@ -36,6 +46,8 @@ npm run preview
 3. **Actions → GitHub Pages 배포 → Run workflow**에서 기본 브랜치를 선택하고 실행합니다.
 
 배포 주소는 `https://0506quails-sys.github.io/su-neung-sibal/`입니다. 워크플로는 수동 실행으로 시작합니다.
+
+`npm run build`는 GitHub Pages 하위 경로로 빌드합니다. 소유자 전용 Site처럼 도메인 루트에 배포할 때는 `npm run build -- --base /`를 사용합니다. 각 빌드는 해당 경로의 manifest와 `sw.js`를 생성합니다. 오프라인 동작은 `npm run preview` 또는 HTTPS에서 확인할 수 있습니다.
 
 ## 브라우저 기능
 

@@ -42,10 +42,14 @@ export function useAppData() {
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(value))
       setStorageAvailable(true)
+      return true
     } catch {
       setStorageAvailable(false)
+      return false
     }
   }, [])
+
+  const save = useCallback(() => persist(latest.current), [persist])
 
   useEffect(() => {
     if (initial.available) persist(latest.current)
@@ -59,7 +63,7 @@ export function useAppData() {
     persist(next)
   }
 
-  return { data, change, storageAvailable }
+  return { data, change, save, storageAvailable }
 }
 
 export function useChime(enabled: boolean) {

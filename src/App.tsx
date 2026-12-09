@@ -5,6 +5,7 @@ import {
   Coffee, List, Monitor, Pause, Play, RotateCcw, Volume2,
 } from 'lucide-react'
 import { useAppData, useChime, useClock, useTransition, useWakeLock } from './browser.ts'
+import { PwaControls } from './PwaControls.tsx'
 import { kindLabels, MINUTE } from './schedule.ts'
 import type { SegmentKind } from './schedule.ts'
 import type { Settings } from './storage.ts'
@@ -329,7 +330,7 @@ function Preferences({
 
 export default function App() {
   const [now, setNow] = useClock()
-  const { data, change, storageAvailable } = useAppData()
+  const { data, change, save, storageAvailable } = useAppData()
   const [prompt, setPrompt] = useState<StartPrompt>(null)
   const focusAfterChange = useRef(false)
   const { settings, session } = data
@@ -423,7 +424,7 @@ export default function App() {
       <header className="masthead">
         <div className="masthead-inner">
           <div className="brand">
-            <div className="brand-icon"><Clock3 size={24} strokeWidth={2.2} aria-hidden="true" /></div>
+            <img className="brand-icon" src={`${import.meta.env.BASE_URL}icons/timer-192.png`} width={46} height={46} alt="" />
             <div>
               <h1>수능 시간표 타이머</h1>
               <span className="year-label">2028학년도 기준</span>
@@ -434,6 +435,7 @@ export default function App() {
             <time dateTime={new Date(now).toISOString()}>{clockTime(now, true)}</time>
           </div>
         </div>
+        <PwaControls save={save} />
       </header>
 
       {!storageAvailable && (
