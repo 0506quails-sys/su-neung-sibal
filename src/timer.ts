@@ -1,7 +1,11 @@
 import { getSegments, MINUTE } from './schedule.ts'
 import type { Segment } from './schedule.ts'
+import { clockTime, dateInputValue } from './time.ts'
 
 export interface Session {
+  id: string
+  studyDate: string
+  startTime: string
   startAt: number
   includeLanguage: boolean
   pauseMsBySegment: readonly number[]
@@ -23,8 +27,20 @@ export interface TimerView {
   endAt: number
 }
 
-export function createSession(startAt: number, includeLanguage: boolean): Session {
+export function sessionIdentity(startAt: number, id: string): Pick<Session, 'id' | 'studyDate' | 'startTime'> {
   return {
+    id,
+    studyDate: dateInputValue(startAt),
+    startTime: clockTime(startAt, new Date(startAt).getSeconds() !== 0),
+  }
+}
+
+export function createSession(startAt: number, includeLanguage: boolean): Session {
+  const id = crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => (
+    byte.toString(16).padStart(2, '0')
+  )).join('')
+  return {
+    ...sessionIdentity(startAt, id),
     startAt,
     includeLanguage,
     pauseMsBySegment: getSegments(includeLanguage).map(() => 0),

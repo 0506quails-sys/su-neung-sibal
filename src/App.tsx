@@ -1,17 +1,21 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, FormEvent } from 'react'
 import {
-  ArrowRight, BookOpen, CalendarDays, Check, ChevronRight, Clock3,
+  Archive, ArrowRight, BookOpen, CalendarDays, Check, ChevronRight, Clock3,
   Coffee, List, Monitor, Pause, Play, RotateCcw, Volume2,
 } from 'lucide-react'
 import { useAppData, useChime, useClock, useTransition, useWakeLock } from './browser.ts'
 import { PwaControls } from './PwaControls.tsx'
+import { ArchiveView, ReflectionEditor } from './ReflectionViews.tsx'
+import { completedSubjects } from './reflections.ts'
+import type { ReflectableSubject } from './reflections.ts'
 import { kindLabels, MINUTE } from './schedule.ts'
 import type { SegmentKind } from './schedule.ts'
 import type { Settings } from './storage.ts'
 import { clockTime, countdown, dateInputValue, formatDuration, parseStartAt, scheduleTime } from './time.ts'
 import { buildSchedule, createSession, getTimerView, pauseSession, resumeSession } from './timer.ts'
 import type { ScheduledSegment, TimerView } from './timer.ts'
+import { useReflections } from './useReflections.ts'
 
 const activeLabels: Record<SegmentKind, string> = {
   study: '공부 중',
@@ -332,7 +336,13 @@ export default function App() {
   const [now, setNow] = useClock()
   const { data, change, save, storageAvailable } = useAppData()
   const [prompt, setPrompt] = useState<StartPrompt>(null)
+  const [archiveOpen, setArchiveOpen] = useState(false)
+  const [selectedSubject, setSelectedSubject] = useState<ReflectableSubject | null>(null)
+  const [pinnedSubject, setPinnedSubject] = useState<ReflectableSubject | null>(null)
+  const [dismissedSubject, setDismissedSubject] = useState<string | null>(null)
   const focusAfterChange = useRef(false)
+  const focusAfterNavigation = useRef(false)
+  const resetting = useRef(false)
   const { settings, session } = data
   const confirmedStart = session?.startAt
   const startAt = session?.startAt ?? parseStartAt(settings.date, settings.time)
@@ -342,6 +352,32 @@ export default function App() {
   const { unlock, play } = useChime(settings.sound)
   const notice = useTransition(session, view, now, settings.sound, play)
   const wakeLock = useWakeLock(settings.keepAwake && sessionActive)
+  const reflections = useReflections()
+  const { recordCompleted, saveBeforeReload } = reflections
+  const index = view?.index
+  // End times of completed rows stay fixed while an ongoing segment counts down or is paused.
+  const completed = useMemo(() => session && view ? completedSubjects(session, view) : [], [session, index])
+  const current = view?.rows[view.index]
+  const suggestedSubject = view?.phase === 'complete' || (current && current.kind !== 'study')
+    ? completed.at(-1) : undefined
+  const inlineSubject = pinnedSubject?.sessionId === session?.id && pinnedSubject
+    ? pinnedSubject : suggestedSubject?.id === dismissedSubject ? undefined : suggestedSubject
+  const inlineIndex = inlineSubject ? rows.findIndex((row) => row.id === inlineSubject.segmentId) : -1
+  const nextStarted = !!view && inlineIndex >= 0 && rows.slice(inlineIndex + 1, view.index + 1).some((row) => row.kind === 'study')
+  const nextStudy = inlineIndex >= 0 && !nextStarted ? rows.slice(inlineIndex + 1).find((row) => row.kind === 'study') : undefined
+  const saveForUpdate = useCallback(() => {
+    const timerSaved = save()
+    return saveBeforeReload() && timerSaved
+  }, [save, saveBeforeReload])
+
+  useEffect(() => { void recordCompleted(completed) }, [completed, recordCompleted])
+
+  useEffect(() => {
+    if (!focusAfterNavigation.current) return
+    focusAfterNavigation.current = false
+    document.getElementById(archiveOpen ? 'archive-title' : 'timer-title')?.focus({ preventScroll: true })
+    window.scrollTo(0, 0)
+  }, [archiveOpen])
 
   useEffect(() => {
     if (!focusAfterChange.current) return
@@ -408,15 +444,62 @@ export default function App() {
     })
   }
 
-  function reset() {
-    if (!session) return
+  async function reset() {
+    if (!session || resetting.current) return
     const phase = getTimerView(session, Date.now()).phase
     if ((phase === 'running' || phase === 'paused')
       && !window.confirm('진행 중인 일정을 초기화하고 시작 설정으로 돌아갈까요?')) return
 
+    resetting.current = true
+    reflections.leaveEditor()
+    await recordCompleted(completedSubjects(session, getTimerView(session, Date.now())), true)
     focusAfterChange.current = true
-    change((current) => ({ ...current, session: null }))
+    change((current) => current.session?.id === session.id ? { ...current, session: null } : current)
     setPrompt(null)
+    setPinnedSubject(null)
+    setDismissedSubject(null)
+    resetting.current = false
+  }
+
+  function navigate(open: boolean) {
+    reflections.leaveEditor()
+    focusAfterNavigation.current = true
+    setSelectedSubject(null)
+    setArchiveOpen(open)
+  }
+
+  async function finish(subject: ReflectableSubject, inArchive: boolean) {
+    if (!await reflections.flush(subject.id)) return
+    if (inArchive) {
+      setSelectedSubject((selected) => selected?.id === subject.id ? null : selected)
+    } else {
+      setDismissedSubject(subject.id)
+      setPinnedSubject((pinned) => pinned?.id === subject.id ? null : pinned)
+    }
+  }
+
+  async function remove(subject: ReflectableSubject) {
+    if (!window.confirm(`${subject.subject} 회고를 삭제할까요?`)) return
+    if (await reflections.remove(subject.id)) {
+      setSelectedSubject((selected) => selected?.id === subject.id ? null : selected)
+    }
+  }
+
+  function editor(subject: ReflectableSubject, inArchive = false) {
+    return (
+      <ReflectionEditor
+        key={subject.id}
+        subject={subject}
+        {...reflections.editorState(subject.id)}
+        inArchive={inArchive}
+        nextStarted={!inArchive && nextStarted}
+        nextStudy={!inArchive && nextStudy && startAt !== null
+          ? { subject: nextStudy.name, time: scheduleTime(nextStudy.startAt, startAt) } : undefined}
+        onEdit={(field, value) => reflections.edit(subject, field, value)}
+        onRetry={() => void reflections.flush(subject.id)}
+        onFinish={() => void finish(subject, inArchive)}
+      />
+    )
   }
 
   return (
@@ -435,49 +518,85 @@ export default function App() {
             <time dateTime={new Date(now).toISOString()}>{clockTime(now, true)}</time>
           </div>
         </div>
-        <PwaControls save={save} />
+        <PwaControls save={saveForUpdate} navigation={!archiveOpen && (
+          <button type="button" className="button secondary" onClick={() => navigate(true)}>
+            <Archive size={16} aria-hidden="true" />아카이브
+          </button>
+        )} />
       </header>
 
       {!storageAvailable && (
         <div className="storage-warning" role="status">브라우저에 저장할 수 없어 새로고침하면 설정과 진행 상태가 사라져요.</div>
       )}
 
-      <main className="workspace">
-        <div className="focus-column" data-session={sessionActive ? 'active' : undefined}>
-          <TimerCard
-            view={view}
-            rows={rows}
-            startAt={startAt}
-            notice={notice}
-            onPause={() => updateSession(pauseSession)}
-            onResume={() => updateSession(resumeSession)}
-            onReset={reset}
-          />
-          {!session && (
-            <StartForm
-              settings={settings}
-              update={updateStartSettings}
-              prompt={prompt}
-              onStart={startConfigured}
-              onNow={startNow}
-            />
-          )}
-          <Preferences
-            sound={settings.sound}
-            keepAwake={settings.keepAwake}
-            wakeLock={wakeLock}
-            sessionActive={sessionActive}
-            resetAvailable={view?.phase === 'running' || view?.phase === 'paused'}
-            onSound={(sound) => {
-              if (sound) unlock()
-              updateSettings({ sound })
+      {archiveOpen ? (
+        <main>
+          <div className="archive-timer">
+            <Clock3 size={18} aria-hidden="true" />
+            <div className="archive-timer-value" role="timer">
+              <strong>{current?.name ?? (view?.phase === 'complete' ? '오늘의 일정 완료' : '시작 대기')}</strong>
+              {view?.phase === 'paused' && <span>일시정지</span>}
+              {view && view.phase !== 'complete' && <time>{countdown(view.remainingMs)}</time>}
+            </div>
+          </div>
+          <ArchiveView
+            entries={reflections.archive}
+            loading={reflections.loading}
+            error={reflections.archiveError}
+            editingId={selectedSubject?.id ?? null}
+            editor={selectedSubject && editor(selectedSubject, true)}
+            onEdit={(subject) => {
+              reflections.leaveEditor()
+              setSelectedSubject((selected) => selected?.id === subject.id ? null : subject)
             }}
-            onAwake={(keepAwake) => updateSettings({ keepAwake })}
-            onReset={reset}
+            onDelete={(subject) => void remove(subject)}
+            onBack={() => navigate(false)}
+            onRetry={() => void reflections.retryArchive()}
           />
-        </div>
-        <SchedulePanel rows={rows} startAt={startAt} view={view} />
-      </main>
+        </main>
+      ) : (
+        <main className={inlineSubject ? 'workspace has-reflection' : 'workspace'}>
+          <div className="focus-column" data-session={sessionActive ? 'active' : undefined}>
+            <TimerCard
+              view={view}
+              rows={rows}
+              startAt={startAt}
+              notice={notice}
+              onPause={() => updateSession(pauseSession)}
+              onResume={() => updateSession(resumeSession)}
+              onReset={reset}
+            />
+            {!session && (
+              <StartForm
+                settings={settings}
+                update={updateStartSettings}
+                prompt={prompt}
+                onStart={startConfigured}
+                onNow={startNow}
+              />
+            )}
+            <Preferences
+              sound={settings.sound}
+              keepAwake={settings.keepAwake}
+              wakeLock={wakeLock}
+              sessionActive={sessionActive}
+              resetAvailable={view?.phase === 'running' || view?.phase === 'paused'}
+              onSound={(sound) => {
+                if (sound) unlock()
+                updateSettings({ sound })
+              }}
+              onAwake={(keepAwake) => updateSettings({ keepAwake })}
+              onReset={reset}
+            />
+          </div>
+          {inlineSubject && (
+            <div className="reflection-slot" onFocusCapture={() => setPinnedSubject(inlineSubject)}>
+              {editor(inlineSubject)}
+            </div>
+          )}
+          <SchedulePanel rows={rows} startAt={startAt} view={view} />
+        </main>
+      )}
     </div>
   )
 }

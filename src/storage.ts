@@ -1,6 +1,6 @@
 import { getSegments } from './schedule.ts'
 import { dateInputValue } from './time.ts'
-import { buildSchedule } from './timer.ts'
+import { buildSchedule, sessionIdentity } from './timer.ts'
 import type { Session } from './timer.ts'
 
 export const STORAGE_KEY = 'su-neung-sibal'
@@ -59,7 +59,15 @@ function readSession(value: unknown): Session | null {
 
   const rows = buildSchedule(startAt, includeLanguage, pauseMsBySegment)
   if (!isTimestamp(rows[rows.length - 1].endAt)) return null
-  if (paused === null) return { startAt, includeLanguage, pauseMsBySegment, paused: null }
+
+  const { id, studyDate, startTime } = value
+  const metadata = typeof id === 'string' && /^[\w:-]+$/.test(id)
+    && typeof studyDate === 'string' && /^\d{4,6}-\d{2}-\d{2}$/.test(studyDate)
+    && typeof startTime === 'string' && /^\d{2}:\d{2}(:\d{2})?$/.test(startTime)
+    ? { id, studyDate, startTime }
+    : sessionIdentity(startAt, `legacy:${startAt}`)
+  const session = { ...metadata, startAt, includeLanguage, pauseMsBySegment }
+  if (paused === null) return { ...session, paused: null }
 
   if (!isRecord(paused)) return null
   const { segmentIndex, startedAt } = paused
@@ -68,7 +76,7 @@ function readSession(value: unknown): Session | null {
   const row = rows[segmentIndex]
   if (!row || startedAt < row.startAt || startedAt >= row.endAt) return null
 
-  return { startAt, includeLanguage, pauseMsBySegment, paused: { segmentIndex, startedAt } }
+  return { ...session, paused: { segmentIndex, startedAt } }
 }
 
 export function decodeData(raw: string | null, now: number): AppData {

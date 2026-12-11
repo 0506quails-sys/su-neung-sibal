@@ -130,6 +130,29 @@ h1, h2, p { margin: 0; }
 .app-actions-note { margin: 8px 0 0; color: var(--muted); font-size: .8rem; line-height: 1.5; }
 .app-actions-error { color: #923c2c; }
 
+.archive-timer {
+  position: sticky;
+  top: max(8px, env(safe-area-inset-top));
+  z-index: 2;
+  width: min(820px, calc(100% - 24px));
+  min-height: 46px;
+  margin: 14px auto 0;
+  padding: 8px 14px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  border-radius: 11px;
+  background: #143e38;
+  color: #f4fff9;
+  box-shadow: 0 3px 12px #18362b26;
+}
+
+.archive-timer > svg { flex-shrink: 0; color: #a3edce; }
+.archive-timer-value { display: flex; flex: 1; align-items: center; flex-wrap: wrap; gap: 4px 9px; }
+.archive-timer-value strong { font-size: .88rem; }
+.archive-timer-value span { font-size: .78rem; color: #f5daa5; }
+.archive-timer-value time { margin-left: auto; font: 700 1.18rem var(--mono); }
+
 .workspace {
   display: grid;
   gap: 20px;

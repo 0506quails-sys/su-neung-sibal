@@ -1,4 +1,5 @@
 import { useId } from 'react'
+import type { ReactNode } from 'react'
 import { Download, RefreshCw } from 'lucide-react'
 import { useAppUpdates, useInstall } from './pwa.ts'
 
@@ -9,7 +10,7 @@ const offlineLabels = {
   unsupported: '오프라인은 HTTPS 또는 localhost의 프로덕션 빌드에서 준비돼요',
 }
 
-export function PwaControls({ save }: { save: () => boolean }) {
+export function PwaControls({ save, navigation }: { save: () => boolean; navigation?: ReactNode }) {
   const helpId = useId()
   const { installed, showHelp, install } = useInstall()
   const { offlineStatus, updateAvailable, updateBusy, updateError, applyUpdate } = useAppUpdates(save)
@@ -21,6 +22,7 @@ export function PwaControls({ save }: { save: () => boolean }) {
           <span aria-hidden="true" />{offlineLabels[offlineStatus]}
         </p>
         <div className="app-actions-buttons">
+          {navigation}
           {updateAvailable && (
             <button className="button secondary" type="button" onClick={applyUpdate} disabled={updateBusy}>
               <RefreshCw size={16} aria-hidden="true" />
