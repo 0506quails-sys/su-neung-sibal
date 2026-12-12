@@ -74,7 +74,7 @@ test('legacy timers keep their pause and settings and acquire a stable local ide
   })
   const afterMidnight = early + 24 * 60 * MINUTE
   const decoded = decodeData(saved, afterMidnight)
-  assert.deepEqual(decoded.settings, settings)
+  assert.deepEqual(decoded.settings, { ...settings, date: '2026-12-11' })
   assert.equal(decoded.session?.studyDate, '2026-12-11')
   assert.equal(decoded.session?.startTime, '00:10')
   assert.deepEqual(decoded.session?.paused, paused.paused)

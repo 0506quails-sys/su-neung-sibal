@@ -11,6 +11,7 @@ import { completedSubjects } from './reflections.ts'
 import type { ReflectableSubject } from './reflections.ts'
 import { kindLabels, MINUTE } from './schedule.ts'
 import type { SegmentKind } from './schedule.ts'
+import { applySettingsPatch, reconcileLearningDate } from './storage.ts'
 import type { Settings } from './storage.ts'
 import { clockTime, countdown, dateInputValue, formatDuration, parseStartAt, scheduleTime } from './time.ts'
 import { buildSchedule, createSession, getTimerView, pauseSession, resumeSession } from './timer.ts'
@@ -165,6 +166,7 @@ function SchedulePanel({ rows, startAt, view }: SchedulePanelProps) {
               key={row.id}
               className="schedule-row"
               data-kind={row.kind}
+              data-tone={active && view.phase === 'paused' ? 'paused' : row.kind}
               data-status={active ? 'current' : finished ? 'done' : 'upcoming'}
               aria-current={active ? 'step' : undefined}
             >
@@ -334,7 +336,7 @@ function Preferences({
 
 export default function App() {
   const [now, setNow] = useClock()
-  const { data, change, save, storageAvailable } = useAppData()
+  const { data, change, save, storageAvailable } = useAppData(now)
   const [prompt, setPrompt] = useState<StartPrompt>(null)
   const [archiveOpen, setArchiveOpen] = useState(false)
   const [selectedSubject, setSelectedSubject] = useState<ReflectableSubject | null>(null)
@@ -371,6 +373,7 @@ export default function App() {
   }, [save, saveBeforeReload])
 
   useEffect(() => { void recordCompleted(completed) }, [completed, recordCompleted])
+  useEffect(() => { setPrompt(null) }, [settings.date])
 
   useEffect(() => {
     if (!focusAfterNavigation.current) return
@@ -392,7 +395,8 @@ export default function App() {
   }, [confirmedStart])
 
   function updateSettings(patch: Partial<Settings>) {
-    change((current) => ({ ...current, settings: { ...current.settings, ...patch } }))
+    const changedAt = Date.now()
+    change((current) => applySettingsPatch(current, patch, changedAt))
   }
 
   function updateStartSettings(patch: Partial<Settings>) {
@@ -412,14 +416,15 @@ export default function App() {
   }
 
   function startConfigured(continuePast: boolean) {
-    const at = parseStartAt(settings.date, settings.time)
+    const clickedAt = Date.now()
+    const setup = reconcileLearningDate(data, clickedAt).settings
+    const at = parseStartAt(setup.date, setup.time)
     if (at === null) {
       setPrompt('invalid')
       return
     }
 
-    const clickedAt = Date.now()
-    const timeline = buildSchedule(at, settings.includeLanguage)
+    const timeline = buildSchedule(at, setup.includeLanguage)
     if (clickedAt >= timeline[timeline.length - 1].endAt) {
       setPrompt('ended')
     } else if (clickedAt > at && !continuePast) {
@@ -531,7 +536,7 @@ export default function App() {
 
       {archiveOpen ? (
         <main>
-          <div className="archive-timer">
+          <div className="archive-timer" data-tone={view?.phase === 'paused' ? 'paused' : current?.kind ?? 'study'}>
             <Clock3 size={18} aria-hidden="true" />
             <div className="archive-timer-value" role="timer">
               <strong>{current?.name ?? (view?.phase === 'complete' ? '오늘의 일정 완료' : '시작 대기')}</strong>

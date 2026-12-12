@@ -1,6 +1,7 @@
-import { useEffect, useId, useMemo, useRef } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Archive, ArrowLeft, BookOpen, PencilLine, Trash2 } from 'lucide-react'
+import { Archive, ArrowLeft, BookOpen, ChevronDown, PencilLine, Trash2 } from 'lucide-react'
+import { hasReflectionContent } from './reflections.ts'
 import type { ArchiveEntry, ReflectableSubject, ReflectionField, ReflectionFields } from './reflections.ts'
 import './reflections.css'
 
@@ -92,7 +93,7 @@ export function ReflectionEditor({
         {questions.map(({ field, label, hint }) => {
           const fieldId = `${id}-${field}`
           return (
-            <div className="reflection-field" key={field}>
+            <div className="reflection-field" data-field={field} key={field}>
               <label htmlFor={fieldId}>{label}</label>
               <p id={`${fieldId}-hint`}>{hint}</p>
               <textarea
@@ -154,17 +155,58 @@ function groupSessions(entries: ArchiveEntry[]) {
   return grouped
 }
 
-function preview(fields: ReflectionFields) {
-  for (const { field } of questions) {
-    const text = fields[field].trim()
-    if (text) return text.length > 180 ? `${text.slice(0, 180)}…` : text
-  }
-  return ''
+function ArchiveField({ field, label, text }: { field: ReflectionField; label: string; text: string }) {
+  const id = useId()
+  const paragraph = useRef<HTMLParagraphElement>(null)
+  const [expanded, setExpanded] = useState(false)
+  const [overflows, setOverflows] = useState(false)
+
+  useEffect(() => {
+    const content = paragraph.current
+    if (!content) return
+
+    const measure = () => {
+      const style = getComputedStyle(content)
+      const previewHeight = Number.parseFloat(style.lineHeight) * Number(style.getPropertyValue('--archive-preview-lines'))
+      setOverflows(content.getBoundingClientRect().height > previewHeight + 1)
+    }
+    measure()
+    if (typeof ResizeObserver !== 'function') return
+
+    const observer = new ResizeObserver(measure)
+    observer.observe(content)
+    return () => observer.disconnect()
+  }, [text])
+
+  return (
+    <section className="archive-field" data-field={field} aria-labelledby={`${id}-title`}>
+      <h6 id={`${id}-title`}>{label}</h6>
+      <div className="archive-field-body" id={`${id}-content`} data-collapsed={!expanded} data-overflow={overflows}>
+        <p ref={paragraph}>{text}</p>
+      </div>
+      {overflows && (
+        <button
+          type="button"
+          className="button archive-field-toggle"
+          aria-describedby={`${id}-title`}
+          aria-controls={`${id}-content`}
+          aria-expanded={expanded}
+          onClick={(event) => {
+            const button = event.currentTarget
+            setExpanded(!expanded)
+            if (expanded) requestAnimationFrame(() => button.scrollIntoView({ block: 'nearest' }))
+          }}
+        >
+          <ChevronDown size={15} aria-hidden="true" />{expanded ? '접기' : '더 보기'}
+        </button>
+      )}
+    </section>
+  )
 }
 
 export function ArchiveView({ entries, loading, error, editingId, editor, onEdit, onDelete, onBack, onRetry }: ArchiveViewProps) {
   const days = useMemo(() => groupSessions(entries), [entries])
-  const hasWrittenReflection = entries.some(({ reflection }) => reflection !== null)
+  const hasWrittenReflection = entries.some(({ reflection }) => reflection && hasReflectionContent(reflection.fields))
 
   return (
     <section className="panel archive-view" aria-labelledby="archive-title">
@@ -204,13 +246,13 @@ export function ArchiveView({ entries, loading, error, editingId, editor, onEdit
               <ul className="archive-subjects">
                 {subjects.map(({ subject, reflection }) => {
                   const editing = editingId === subject.id
+                  const written = reflection && hasReflectionContent(reflection.fields)
                   return (
                     <li key={subject.id} className="archive-entry" data-segment-id={subject.segmentId}>
                       <div className="archive-entry-row">
                         <div className="archive-entry-content">
                           <h5><BookOpen size={16} aria-hidden="true" />{subject.subject}</h5>
-                          {reflection ? <p className="archive-preview">{preview(reflection.fields)}</p>
-                            : <p className="archive-unwritten">미작성</p>}
+                          {!written && <p className="archive-unwritten">미작성</p>}
                         </div>
                         <div className="reflection-actions">
                           <button
@@ -219,7 +261,7 @@ export function ArchiveView({ entries, loading, error, editingId, editor, onEdit
                             aria-expanded={editing}
                             onClick={() => onEdit(subject)}
                           >
-                            {reflection ? '보기·수정' : '작성'}
+                            {written ? '보기·수정' : '작성'}
                           </button>
                           {reflection && (
                             <button type="button" className="button archive-delete" onClick={() => onDelete(subject)}>
@@ -228,6 +270,14 @@ export function ArchiveView({ entries, loading, error, editingId, editor, onEdit
                           )}
                         </div>
                       </div>
+                      {written && (
+                        <div className="archive-fields">
+                          {questions.map(({ field, label }) => {
+                            const value = reflection.fields[field]
+                            return value.trim() && <ArchiveField key={field} field={field} label={label} text={value} />
+                          })}
+                        </div>
+                      )}
                       {editing && editor}
                     </li>
                   )

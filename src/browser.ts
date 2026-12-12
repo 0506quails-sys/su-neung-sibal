@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { decodeData, defaultData, STORAGE_KEY } from './storage.ts'
+import { decodeData, defaultData, reconcileLearningDate, STORAGE_KEY } from './storage.ts'
 import type { AppData } from './storage.ts'
 import type { Session, TimerView } from './timer.ts'
 
@@ -32,7 +32,7 @@ function loadApp() {
   }
 }
 
-export function useAppData() {
+export function useAppData(now: number) {
   const [initial] = useState(loadApp)
   const [data, setData] = useState(initial.data)
   const [storageAvailable, setStorageAvailable] = useState(initial.available)
@@ -55,12 +55,21 @@ export function useAppData() {
     if (initial.available) persist(latest.current)
   }, [initial, persist])
 
-  const change = (update: (previous: AppData) => AppData) => {
-    const next = update(latest.current)
+  const replace = useCallback((next: AppData) => {
     if (next === latest.current) return
     latest.current = next
     setData(next)
     persist(next)
+  }, [persist])
+
+  useEffect(() => {
+    replace(reconcileLearningDate(latest.current, now))
+  }, [now, replace])
+
+  const change = (update: (previous: AppData) => AppData) => {
+    const interactionTime = Date.now()
+    const previous = reconcileLearningDate(latest.current, interactionTime)
+    replace(reconcileLearningDate(update(previous), interactionTime))
   }
 
   return { data, change, save, storageAvailable }

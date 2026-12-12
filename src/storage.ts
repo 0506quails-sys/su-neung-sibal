@@ -1,5 +1,5 @@
+import { learningDate, nextLearningDayChange } from './learning-day.ts'
 import { getSegments } from './schedule.ts'
-import { dateInputValue } from './time.ts'
 import { buildSchedule, sessionIdentity } from './timer.ts'
 import type { Session } from './timer.ts'
 
@@ -18,19 +18,36 @@ export interface AppData {
   version: typeof VERSION
   settings: Settings
   session: Session | null
+  manualDateUntil: number | null
 }
 
 export function defaultData(now: number): AppData {
   return {
     version: VERSION,
     settings: {
-      date: dateInputValue(now),
+      date: learningDate(now),
       time: '08:40',
       includeLanguage: false,
       sound: false,
       keepAwake: false,
     },
     session: null,
+    manualDateUntil: null,
+  }
+}
+
+export function reconcileLearningDate(data: AppData, now: number): AppData {
+  if (data.manualDateUntil !== null && now < data.manualDateUntil) return data
+  const date = learningDate(now)
+  if (data.manualDateUntil === null && data.settings.date === date) return data
+  return { ...data, settings: { ...data.settings, date }, manualDateUntil: null }
+}
+
+export function applySettingsPatch(data: AppData, patch: Partial<Settings>, now: number): AppData {
+  return {
+    ...data,
+    settings: { ...data.settings, ...patch },
+    manualDateUntil: typeof patch.date === 'string' ? nextLearningDayChange(now) : data.manualDateUntil,
   }
 }
 
@@ -88,16 +105,24 @@ export function decodeData(raw: string | null, now: number): AppData {
     if (!isRecord(value) || value.version !== VERSION) return defaults
 
     const { settings } = defaults
+    let manualDateUntil = null
     if (isRecord(value.settings)) {
       const saved = value.settings
-      if (typeof saved.date === 'string' && /^(?:\d{4}-\d{2}-\d{2})?$/.test(saved.date)) settings.date = saved.date
+      if (isTimestamp(value.manualDateUntil)
+        && now < value.manualDateUntil
+        && typeof saved.date === 'string'
+        && /^(?:\d{4}-\d{2}-\d{2})?$/.test(saved.date)) {
+        settings.date = saved.date
+        manualDateUntil = value.manualDateUntil
+      }
       if (typeof saved.time === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$|^$/.test(saved.time)) settings.time = saved.time
       if (typeof saved.includeLanguage === 'boolean') settings.includeLanguage = saved.includeLanguage
       if (typeof saved.sound === 'boolean') settings.sound = saved.sound
       if (typeof saved.keepAwake === 'boolean') settings.keepAwake = saved.keepAwake
     }
 
-    return { ...defaults, session: readSession(value.session) }
+    // Existing saves without an override deadline use the automatic date.
+    return { ...defaults, session: readSession(value.session), manualDateUntil }
   } catch {
     return defaults
   }
