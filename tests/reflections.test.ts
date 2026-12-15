@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { completedSubjects, emptyFields, hasReflectionContent } from '../src/reflections.ts'
 import { MINUTE } from '../src/schedule.ts'
 import { decodeData, defaultData } from '../src/storage.ts'
-import { createSession, getTimerView, pauseSession, resumeSession } from '../src/timer.ts'
+import { createSession, getTimerView, pauseSession, resumeSession, startWarmup } from '../src/timer.ts'
 
 const startAt = new Date(2026, 11, 11, 23, 30).getTime()
 const session = {
@@ -15,6 +15,9 @@ const session = {
 
 test('only elapsed study segments are available for reflection', () => {
   const after = (minutes: number) => completedSubjects(session, getTimerView(session, startAt + minutes * MINUTE))
+  const warmupTime = startAt - 30 * MINUTE
+  const warming = startWarmup(session, warmupTime)
+  assert.deepEqual(completedSubjects(warming, getTimerView(warming, warmupTime)), [])
   assert.deepEqual(after(-1), [])
   assert.deepEqual(after(79), [])
 
@@ -65,7 +68,7 @@ test('a single field counts as a reflection and keeps its original text', () => 
 
 test('legacy timers keep their pause and settings and acquire a stable local identity', () => {
   const early = new Date(2026, 11, 11, 0, 10).getTime()
-  const paused = pauseSession(createSession(early, true), early + 10 * MINUTE)
+  const paused = pauseSession(createSession(early, true, true), early + 10 * MINUTE)
   const { startAt, includeLanguage, pauseMsBySegment } = paused
   const settings = { ...defaultData(early).settings, includeLanguage: true, sound: true }
   const saved = JSON.stringify({
@@ -77,7 +80,7 @@ test('legacy timers keep their pause and settings and acquire a stable local ide
   assert.deepEqual(decoded.settings, { ...settings, date: '2026-12-11' })
   assert.equal(decoded.session?.studyDate, '2026-12-11')
   assert.equal(decoded.session?.startTime, '00:10')
-  assert.deepEqual(decoded.session?.paused, paused.paused)
+  assert.deepEqual(decoded.session?.paused, { ...paused.paused, segmentIndex: paused.paused!.segmentIndex + 1 })
   assert.equal(decoded.session?.id, decodeData(saved, afterMidnight).session?.id)
   assert.deepEqual(decoded, decodeData(JSON.stringify(decoded), afterMidnight))
   assert.notEqual(createSession(early, true).id, createSession(early, true).id)

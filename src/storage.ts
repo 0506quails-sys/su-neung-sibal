@@ -65,17 +65,22 @@ function isPauseDuration(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 }
 
-function readSession(value: unknown): Session | null {
+function readSession(value: unknown, now: number): Session | null {
   if (!isRecord(value)) return null
   const { startAt, includeLanguage, pauseMsBySegment, paused } = value
   if (!isTimestamp(startAt)
     || typeof includeLanguage !== 'boolean'
     || !Array.isArray(pauseMsBySegment)
-    || pauseMsBySegment.length !== getSegments(includeLanguage).length
     || !pauseMsBySegment.every(isPauseDuration)) return null
 
-  const rows = buildSchedule(startAt, includeLanguage, pauseMsBySegment)
-  if (!isTimestamp(rows[rows.length - 1].endAt)) return null
+  const skipKoreanPrep = value.skipKoreanPrep === true
+  const segmentCount = getSegments(includeLanguage, skipKoreanPrep).length
+  // Older schedules omitted Korean prep. Prepend empty prep time without shifting existing study.
+  const migrated = !skipKoreanPrep && pauseMsBySegment.length === segmentCount - 1
+  const pauseDurations = migrated ? [0, ...pauseMsBySegment] : pauseMsBySegment
+  if (pauseDurations.length !== segmentCount) return null
+  const rows = buildSchedule(startAt, includeLanguage, pauseDurations, skipKoreanPrep)
+  if (!isTimestamp(rows[0].startAt) || !isTimestamp(rows[rows.length - 1].endAt)) return null
 
   const { id, studyDate, startTime } = value
   const metadata = typeof id === 'string' && /^[\w:-]+$/.test(id)
@@ -83,12 +88,18 @@ function readSession(value: unknown): Session | null {
     && typeof startTime === 'string' && /^\d{2}:\d{2}(:\d{2})?$/.test(startTime)
     ? { id, studyDate, startTime }
     : sessionIdentity(startAt, `legacy:${startAt}`)
-  const session = { ...metadata, startAt, includeLanguage, pauseMsBySegment }
-  if (paused === null) return { ...session, paused: null }
+  const session = { ...metadata, startAt, includeLanguage, skipKoreanPrep, pauseMsBySegment: pauseDurations }
+  if (paused === null) {
+    const { warmupStartedAt } = value
+    return !skipKoreanPrep && isTimestamp(warmupStartedAt) && warmupStartedAt < rows[0].startAt && now < rows[0].startAt
+      ? { ...session, paused: null, warmupStartedAt }
+      : { ...session, paused: null }
+  }
 
   if (!isRecord(paused)) return null
-  const { segmentIndex, startedAt } = paused
-  if (typeof segmentIndex !== 'number' || !Number.isInteger(segmentIndex) || !isTimestamp(startedAt)) return null
+  const { segmentIndex: savedIndex, startedAt } = paused
+  if (typeof savedIndex !== 'number' || !Number.isInteger(savedIndex) || savedIndex < 0 || !isTimestamp(startedAt)) return null
+  const segmentIndex = migrated ? savedIndex + 1 : savedIndex
 
   const row = rows[segmentIndex]
   if (!row || startedAt < row.startAt || startedAt >= row.endAt) return null
@@ -122,7 +133,7 @@ export function decodeData(raw: string | null, now: number): AppData {
     }
 
     // Existing saves without an override deadline use the automatic date.
-    return { ...defaults, session: readSession(value.session), manualDateUntil }
+    return { ...defaults, session: readSession(value.session, now), manualDateUntil }
   } catch {
     return defaults
   }

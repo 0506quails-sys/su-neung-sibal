@@ -1,138 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { CSSProperties, FormEvent } from 'react'
+import type { FormEvent } from 'react'
 import {
-  Archive, ArrowRight, BookOpen, CalendarDays, Check, ChevronRight, Clock3,
-  Coffee, List, Monitor, Pause, Play, RotateCcw, Volume2,
+  Archive, ArrowRight, BookOpen, CalendarDays, Check, Clock3,
+  Coffee, List, Monitor, Play, RotateCcw, Volume2,
 } from 'lucide-react'
 import { useAppData, useChime, useClock, useTransition, useWakeLock } from './browser.ts'
 import { PwaControls } from './PwaControls.tsx'
 import { ArchiveView, ReflectionEditor } from './ReflectionViews.tsx'
 import { completedSubjects } from './reflections.ts'
 import type { ReflectableSubject } from './reflections.ts'
-import { kindLabels, MINUTE } from './schedule.ts'
-import type { SegmentKind } from './schedule.ts'
+import { kindLabels } from './schedule.ts'
 import { applySettingsPatch, reconcileLearningDate } from './storage.ts'
 import type { Settings } from './storage.ts'
 import { clockTime, countdown, dateInputValue, formatDuration, parseStartAt, scheduleTime } from './time.ts'
-import { buildSchedule, createSession, getTimerView, pauseSession, resumeSession } from './timer.ts'
+import { buildSchedule, createSession, getTimerView, pauseSession, resumeSession, startWarmup, stopWarmup } from './timer.ts'
 import type { ScheduledSegment, TimerView } from './timer.ts'
+import { TimerCard } from './TimerCard.tsx'
 import { useReflections } from './useReflections.ts'
-
-const activeLabels: Record<SegmentKind, string> = {
-  study: '공부 중',
-  break: '쉬는 중',
-  lunch: '쉬는 중',
-  prep: '준비 중',
-  transition: '준비 중',
-}
-
-interface TimerCardProps {
-  view: TimerView | null
-  rows: readonly ScheduledSegment[]
-  startAt: number | null
-  notice: boolean
-  onPause: () => void
-  onResume: () => void
-  onReset: () => void
-}
-
-function TimerCard({ view, rows, startAt, notice, onPause, onResume, onReset }: TimerCardProps) {
-  const phase = view?.phase ?? 'setup'
-  const completed = phase === 'complete'
-  const waiting = phase === 'waiting'
-  const paused = phase === 'paused'
-  const current = rows[Math.max(0, view?.index ?? 0)]
-  const next = rows[view ? view.index + 1 : 1]
-  const status = completed ? '완료'
-    : waiting || phase === 'setup' ? '시작 대기'
-    : paused ? '일시정지'
-    : activeLabels[current.kind]
-  const title = completed ? '오늘의 일정 완료' : waiting ? '국어 시작까지' : current.name
-  const value = countdown(view?.remainingMs ?? current.minutes * MINUTE)
-  const progress = view?.progress ?? 0
-  const progressPercent = completed ? 100 : Math.floor(progress * 100)
-  const hue = paused ? 'paused' : current?.kind ?? 'study'
-  const action = completed ? { label: '새 일정 설정', icon: RotateCcw, click: onReset }
-    : waiting ? { label: '예약 취소', icon: RotateCcw, click: onReset }
-    : paused ? { label: '재개', icon: Play, click: onResume }
-    : phase === 'running' ? { label: '일시정지', icon: Pause, click: onPause }
-    : null
-
-  return (
-    <section className="timer-card" data-tone={hue} aria-labelledby="timer-title">
-      <div className="timer-top">
-        <span className="timer-status"><span aria-hidden="true" />{status}</span>
-        {notice && !completed && <span className="transition-notice"><Check size={15} />새 구간 시작</span>}
-        {(phase === 'setup' || waiting) && <span className="timer-kicker">{waiting ? '예약됨' : '미리보기'}</span>}
-      </div>
-
-      <div className="timer-center">
-        <h2 id="timer-title" tabIndex={-1}>{title}</h2>
-        <div
-          className="timer-dial"
-          style={{ '--progress': `${progress * 100}%` } as CSSProperties}
-        >
-          <div className="dial-face">
-            {completed ? <Check size={77} strokeWidth={1.65} aria-hidden="true" /> : (
-              <>
-                <span className={`countdown${value.length > 7 ? ' countdown-small' : ''}`} role="timer">{value}</span>
-                <span className="dial-label">{waiting ? '시작까지 남은 시간' : '남은 시간'}</span>
-              </>
-            )}
-          </div>
-        </div>
-        <div className="timer-detail">
-          {completed ? (
-            <span>종료 시각 <strong>{scheduleTime(view!.endAt, startAt!)}</strong></span>
-          ) : waiting ? (
-            <span>시작 예정 <strong>{dateInputValue(startAt!)} {clockTime(startAt!)}</strong></span>
-          ) : (
-            <>
-              <span>전체 <strong>{current.minutes}분</strong></span>
-              <span>종료 예정 <strong>{startAt === null ? '—' : scheduleTime(current.endAt, startAt)}</strong></span>
-            </>
-          )}
-        </div>
-        {paused && (
-          <div className="pause-info">
-            정지 후 <span role="timer">{countdown(view!.pauseElapsedMs, Math.floor)}</span> 경과
-            <span>지금 재개할 경우의 예상 시각이에요.</span>
-          </div>
-        )}
-        {action && (
-          <button className="button timer-action" onClick={action.click}>
-            <action.icon size={18} aria-hidden="true" />{action.label}
-          </button>
-        )}
-      </div>
-
-      <div className="timer-bottom">
-        <div className="timer-next">
-          <ChevronRight size={18} aria-hidden="true" />
-          {next ? (
-            <div>
-              <span>다음 구간</span>
-              <strong>{next.name}{startAt !== null && ` · ${scheduleTime(next.startAt, startAt)}`}</strong>
-            </div>
-          ) : (
-            <div><span>다음 구간</span><strong>{completed ? '모든 구간 완료' : '오늘의 마지막 구간'}</strong></div>
-          )}
-        </div>
-        <div
-          className="timer-percent"
-          role="progressbar"
-          aria-label="현재 구간 진행률"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={progressPercent}
-        >
-          <span>진행률</span><strong>{progressPercent}%</strong>
-        </div>
-      </div>
-      <span className="sr-only" role="status">{status} · {title}</span>
-    </section>
-  )
-}
 
 const segmentIcons = { study: BookOpen, break: Coffee, lunch: Coffee, prep: Clock3, transition: ArrowRight }
 
@@ -211,9 +95,10 @@ interface StartFormProps {
   prompt: StartPrompt
   onStart: (continuePast: boolean) => void
   onNow: () => void
+  onDirect: () => void
 }
 
-function StartForm({ settings, update, prompt, onStart, onNow }: StartFormProps) {
+function StartForm({ settings, update, prompt, onStart, onNow, onDirect }: StartFormProps) {
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     onStart(false)
@@ -266,7 +151,7 @@ function StartForm({ settings, update, prompt, onStart, onNow }: StartFormProps)
             <p role="status">입력한 시작 시각이 이미 지났어요.</p>
             <div className="start-buttons past-buttons">
               <button type="button" className="button primary" onClick={() => onStart(true)}>입력한 시각 기준으로 이어서 진행</button>
-              <button type="button" className="button secondary" onClick={onNow}>지금부터 새로 시작</button>
+              <button type="button" className="button secondary" onClick={onDirect}>국어 바로 시작</button>
             </div>
           </div>
         ) : (
@@ -279,6 +164,7 @@ function StartForm({ settings, update, prompt, onStart, onNow }: StartFormProps)
             <div className="start-buttons">
               <button type="submit" className="button primary"><CalendarDays size={17} aria-hidden="true" />설정한 시각으로 시작</button>
               <button type="button" className="button secondary" onClick={onNow}><Play size={17} aria-hidden="true" />지금 시작</button>
+              <button type="button" className="button secondary start-direct" onClick={onDirect}>국어 바로 시작</button>
             </div>
           </>
         )}
@@ -404,18 +290,19 @@ export default function App() {
     updateSettings(patch)
   }
 
-  function start(at: number, clickedAt: number) {
+  function start(at: number, clickedAt: number, mode: 'reserved' | 'warmup' | 'direct') {
     if (settings.sound) unlock()
     setNow(clickedAt)
     setPrompt(null)
     focusAfterChange.current = true
-    change((current) => current.session ? current : {
-      ...current,
-      session: createSession(at, current.settings.includeLanguage),
+    change((current) => {
+      if (current.session) return current
+      const session = createSession(at, current.settings.includeLanguage, mode === 'direct')
+      return { ...current, session: mode === 'warmup' ? startWarmup(session, clickedAt) : session }
     })
   }
 
-  function startConfigured(continuePast: boolean) {
+  function startConfigured(continuePast: boolean, warmup = false) {
     const clickedAt = Date.now()
     const setup = reconcileLearningDate(data, clickedAt).settings
     const at = parseStartAt(setup.date, setup.time)
@@ -430,13 +317,13 @@ export default function App() {
     } else if (clickedAt > at && !continuePast) {
       setPrompt('past')
     } else {
-      start(at, clickedAt)
+      start(at, clickedAt, warmup ? 'warmup' : 'reserved')
     }
   }
 
-  function startNow() {
+  function startDirect() {
     const clickedAt = Date.now()
-    start(clickedAt, clickedAt)
+    start(clickedAt, clickedAt, 'direct')
   }
 
   function updateSession(action: typeof pauseSession) {
@@ -447,6 +334,11 @@ export default function App() {
       const updated = action(current.session, clickedAt)
       return updated === current.session ? current : { ...current, session: updated }
     })
+  }
+
+  function beginWarmup() {
+    if (settings.sound) unlock()
+    updateSession(startWarmup)
   }
 
   async function reset() {
@@ -536,10 +428,10 @@ export default function App() {
 
       {archiveOpen ? (
         <main>
-          <div className="archive-timer" data-tone={view?.phase === 'paused' ? 'paused' : current?.kind ?? 'study'}>
+          <div className="archive-timer" data-tone={view?.phase === 'warmup' || view?.phase === 'paused' ? view.phase : current?.kind ?? 'study'}>
             <Clock3 size={18} aria-hidden="true" />
             <div className="archive-timer-value" role="timer">
-              <strong>{current?.name ?? (view?.phase === 'complete' ? '오늘의 일정 완료' : '시작 대기')}</strong>
+              <strong>{view?.phase === 'warmup' ? '예열 시간' : current?.name ?? (view?.phase === 'complete' ? '오늘의 일정 완료' : '시작 대기')}</strong>
               {view?.phase === 'paused' && <span>일시정지</span>}
               {view && view.phase !== 'complete' && <time>{countdown(view.remainingMs)}</time>}
             </div>
@@ -570,6 +462,8 @@ export default function App() {
               onPause={() => updateSession(pauseSession)}
               onResume={() => updateSession(resumeSession)}
               onReset={reset}
+              onWarmupStart={beginWarmup}
+              onWarmupEnd={() => updateSession(stopWarmup)}
             />
             {!session && (
               <StartForm
@@ -577,7 +471,8 @@ export default function App() {
                 update={updateStartSettings}
                 prompt={prompt}
                 onStart={startConfigured}
-                onNow={startNow}
+                onNow={() => startConfigured(false, true)}
+                onDirect={startDirect}
               />
             )}
             <Preferences

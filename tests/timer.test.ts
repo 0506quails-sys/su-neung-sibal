@@ -3,15 +3,16 @@ import { test } from 'node:test'
 import { getSegments, MINUTE } from '../src/schedule.ts'
 import { decodeData, defaultData } from '../src/storage.ts'
 import { countdown, parseStartAt, scheduleTime } from '../src/time.ts'
-import { buildSchedule, createSession, getTimerView, pauseSession, resumeSession } from '../src/timer.ts'
+import { buildSchedule, createSession, getTimerView, koreanPrepStartAt, pauseSession, resumeSession, startWarmup, stopWarmup } from '../src/timer.ts'
 import type { Session } from '../src/timer.ts'
 
 const date = '2026-12-09'
 const start = parseStartAt(date, '08:40')!
 const at = (time: string) => parseStartAt(date, time)!
 
-test('기본 14개 구간과 선택 과목 3개의 시각 및 총 소요 시간이 정확하다', () => {
+test('국어 준비를 포함한 기본 15개 구간과 선택 과목 3개의 시각 및 총 소요 시간이 정확하다', () => {
   const expected = [
+    ['국어 준비', 10, '08:30', '08:40'],
     ['국어', 80, '08:40', '10:00'],
     ['휴식', 20, '10:00', '10:20'],
     ['수학 준비', 10, '10:20', '10:30'],
@@ -31,13 +32,13 @@ test('기본 14개 구간과 선택 과목 3개의 시각 및 총 소요 시간�
     ['제2외국어·한문', 30, '17:35', '18:05'],
   ]
 
-  for (const [language, length, total] of [[false, 14, 510], [true, 17, 565]] as const) {
+  for (const [language, length, total] of [[false, 15, 520], [true, 18, 575]] as const) {
     const rows = buildSchedule(start, language)
     assert.deepEqual(rows.map((row) => [
       row.name, row.minutes, scheduleTime(row.startAt, start), scheduleTime(row.endAt, start),
     ]), expected.slice(0, length))
     assert.equal(rows.length, length)
-    assert.equal(rows[length - 1].endAt - start, total * MINUTE)
+    assert.equal(rows[length - 1].endAt - rows[0].startAt, total * MINUTE)
   }
 
   assert.deepEqual(getSegments(false).filter((row) => row.kind === 'transition').map((row) => row.id), [
@@ -58,12 +59,16 @@ test('시작 시각을 바꾸면 모든 구간이 같은 차이만큼 이동한�
 
 test('시작과 종료 경계에서 정확한 구간 및 초 단위 표시를 계산한다', () => {
   const session = createSession(start, true)
-  const waiting = getTimerView(session, start - 1001)
+  const prepStart = koreanPrepStartAt(start)
+  const waiting = getTimerView(session, prepStart - 1001)
   assert.equal(waiting.phase, 'waiting')
   assert.equal(countdown(waiting.remainingMs), '0:02')
-  assert.equal(getTimerView(session, start - 1).index, -1)
+  assert.equal(getTimerView(session, prepStart - 1).index, -1)
+  const prep = getTimerView(session, prepStart)
+  assert.equal(prep.index, 0)
+  assert.equal(countdown(prep.remainingMs), '10:00')
   const beginning = getTimerView(session, start)
-  assert.equal(beginning.index, 0)
+  assert.equal(beginning.index, 1)
   assert.equal(countdown(beginning.remainingMs), '80:00')
   assert.equal(countdown(getTimerView(session, start + 1000).remainingMs), '79:59')
 
@@ -94,14 +99,14 @@ test('오래 정지해도 남은 시간과 진행률이 고정되고 재개 예�
   assert.equal(countdown(paused.remainingMs), '50:00')
   assert.equal(paused.progress, 0.375)
   assert.equal(paused.pauseElapsedMs, 670 * MINUTE)
-  assert.equal(paused.rows[0].endAt, at('21:30'))
+  assert.equal(paused.rows[paused.index].endAt, at('21:30'))
 
   const resumed = resumeSession(stopped, at('09:40'))
   const playing = getTimerView(resumed, at('09:40'))
   assert.equal(countdown(playing.remainingMs), '50:00')
   assert.equal(playing.progress, 0.375)
-  assert.equal(playing.rows[0].endAt, at('10:30'))
-  assert.equal(playing.rows[1].startAt, at('10:30'))
+  assert.equal(playing.rows[playing.index].endAt, at('10:30'))
+  assert.equal(playing.rows[playing.index + 1].startAt, at('10:30'))
   assert.equal(playing.endAt, at('17:40'))
 })
 
@@ -109,19 +114,19 @@ test('반복 정지를 현재 구간에 누적하고 완료 구간의 시각을 
   const original = createSession(start, false)
   let session = resumeSession(pauseSession(original, at('09:00')), at('09:07'))
   session = resumeSession(pauseSession(session, at('09:11')), at('09:14'))
-  assert.equal(session.pauseMsBySegment[0], 10 * MINUTE)
+  assert.equal(session.pauseMsBySegment[1], 10 * MINUTE)
 
   const afterKorean = getTimerView(session, at('10:10'))
-  assert.equal(afterKorean.index, 1)
-  assert.equal(afterKorean.rows[0].startAt, start)
-  assert.equal(afterKorean.rows[0].endAt, at('10:10'))
+  assert.equal(afterKorean.index, 2)
+  assert.equal(afterKorean.rows[1].startAt, start)
+  assert.equal(afterKorean.rows[1].endAt, at('10:10'))
   const paused = pauseSession(session, at('10:15'))
   assert.equal(pauseSession(paused, at('10:16')), paused)
 
   const duringPause = getTimerView(paused, at('10:27'))
-  assert.deepEqual(duringPause.rows[0], afterKorean.rows[0])
-  assert.equal(duringPause.rows[1].startAt, afterKorean.rows[1].startAt)
-  assert.equal(duringPause.rows[1].endAt, at('10:42'))
+  assert.deepEqual(duringPause.rows.slice(0, 2), afterKorean.rows.slice(0, 2))
+  assert.equal(duringPause.rows[2].startAt, afterKorean.rows[2].startAt)
+  assert.equal(duringPause.rows[2].endAt, at('10:42'))
   assert.equal(duringPause.endAt, at('17:32'))
   assert.equal(countdown(duringPause.remainingMs), '15:00')
 
@@ -130,12 +135,13 @@ test('반복 정지를 현재 구간에 누적하고 완료 구간의 시각을 
 
   const resumed = getTimerView(session, at('10:27'))
   assert.deepEqual(resumed.rows, duringPause.rows)
-  resumed.rows.slice(2).forEach((row, offset) => {
-    assert.equal(row.startAt, afterKorean.rows[offset + 2].startAt + 12 * MINUTE)
-    assert.equal(row.endAt, afterKorean.rows[offset + 2].endAt + 12 * MINUTE)
+  resumed.rows.slice(3).forEach((row, offset) => {
+    assert.equal(row.startAt, afterKorean.rows[offset + 3].startAt + 12 * MINUTE)
+    assert.equal(row.endAt, afterKorean.rows[offset + 3].endAt + 12 * MINUTE)
   })
-  assert.equal(getTimerView(session, at('10:42')).rows[2].id, 'math-prep')
-  assert.equal(getTimerView(session, at('10:42')).index, 2)
+  const mathPrep = getTimerView(session, at('10:42'))
+  assert.equal(mathPrep.rows[mathPrep.index].id, 'math-prep')
+  assert.equal(mathPrep.index, 3)
 })
 
 test('공부, 휴식, 점심, 준비 및 전환 구간을 정지하며 대기와 완료에는 정지를 적용하지 않는다', () => {
@@ -144,7 +150,7 @@ test('공부, 휴식, 점심, 준비 및 전환 구간을 정지하며 대기와
     const paused = pauseSession(session, row.startAt)
     assert.equal(getTimerView(paused, row.endAt + 1000).remainingMs, row.minutes * MINUTE)
   }
-  assert.equal(pauseSession(session, start - 1), session)
+  assert.equal(pauseSession(session, koreanPrepStartAt(start) - 1), session)
   assert.equal(pauseSession(session, at('17:10')), session)
 })
 
@@ -153,10 +159,93 @@ function reload(session: Session, now: number) {
   return decodeData(JSON.stringify(data), now).session!
 }
 
+test('워밍업은 시간표와 구간 일시정지에 영향을 주지 않고 국어 준비 시각에 끝난다', () => {
+  const reserved = createSession(start, false)
+  const before = at('08:00')
+  const warmup = startWarmup(reserved, before)
+  assert.equal(warmup.warmupStartedAt, before)
+  assert.strictEqual(startWarmup(warmup, at('08:01')), warmup)
+
+  const now = at('08:15')
+  const restored = reload(warmup, now)
+  const view = getTimerView(restored, now)
+  assert.equal(view.phase, 'warmup')
+  assert.equal(view.index, -1)
+  assert.equal(view.warmupElapsedMs, 15 * MINUTE)
+  assert.equal(view.remainingMs, 15 * MINUTE)
+  assert.equal(view.progress, 0.5)
+  assert.deepEqual(view.rows, buildSchedule(start, false))
+  assert.strictEqual(pauseSession(restored, now), restored)
+
+  const stopped = stopWarmup(restored)
+  assert.equal(getTimerView(stopped, now).phase, 'waiting')
+  assert.deepEqual(stopped, reserved)
+  assert.strictEqual(stopWarmup(stopped), stopped)
+  assert.equal(startWarmup(stopped, now).warmupStartedAt, now)
+
+  const checkpoint = koreanPrepStartAt(start)
+  assert.strictEqual(startWarmup(reserved, checkpoint), reserved)
+  assert.equal(getTimerView(warmup, checkpoint).phase, 'running')
+  assert.equal(getTimerView(warmup, checkpoint).warmupElapsedMs, 0)
+  assert.equal(reload(warmup, checkpoint).warmupStartedAt, undefined)
+  assert.equal(getTimerView(reload(warmup, at('08:34')), at('08:34')).remainingMs, 6 * MINUTE)
+  assert.equal(getTimerView(reload(warmup, at('09:00')), at('09:00')).rows[1].id, 'korean')
+})
+
+test('국어 준비를 명시적으로 정지하면 준비 종료와 이후 공부 시각이 늦춰진다', () => {
+  const reserved = createSession(start, false)
+  const prepPause = pauseSession(reserved, at('08:34'))
+  const paused = getTimerView(prepPause, at('08:44'))
+  assert.equal(paused.phase, 'paused')
+  assert.equal(paused.rows[paused.index].id, 'korean-prep')
+  assert.equal(paused.remainingMs, 6 * MINUTE)
+  assert.equal(paused.rows[1].startAt, at('08:50'))
+
+  const resumed = resumeSession(reload(prepPause, at('08:44')), at('08:44'))
+  const korean = getTimerView(resumed, at('08:50'))
+  assert.equal(korean.rows[korean.index].id, 'korean')
+  assert.equal(korean.remainingMs, 80 * MINUTE)
+  assert.equal(korean.endAt, at('17:20'))
+  assert.equal(resumed.startAt, start)
+  assert.equal(resumed.startTime, '08:40')
+})
+
+test('즉시 시작 세션은 국어 준비와 워밍업을 생략하고 기존 구간 그대로 복원된다', () => {
+  const direct = createSession(start, false, true)
+  const restored = reload(direct, at('08:45'))
+  assert.deepEqual(restored, direct)
+  assert.equal(restored.pauseMsBySegment.length, 14)
+  assert.strictEqual(startWarmup(restored, at('08:00')), restored)
+  assert.equal(getTimerView(restored, start).phase, 'running')
+  assert.equal(getTimerView(restored, start).rows[0].id, 'korean')
+  assert.equal(getTimerView(restored, start).remainingMs, 80 * MINUTE)
+  assert.equal(getTimerView(restored, start).endAt, at('17:10'))
+})
+
+test('이전 버전의 정지 시간 배열과 정지 구간을 국어 준비가 추가된 위치로 옮긴다', () => {
+  let direct = createSession(start, true, true)
+  direct = resumeSession(pauseSession(direct, at('09:00')), at('09:05'))
+  direct = pauseSession(direct, at('11:00'))
+  const { skipKoreanPrep, ...legacy } = direct
+  const now = at('11:10')
+  const migrated = decodeData(JSON.stringify({ ...defaultData(now), session: legacy }), now).session!
+  assert.equal(migrated.skipKoreanPrep, false)
+  assert.equal(migrated.id, direct.id)
+  assert.equal(migrated.startAt, direct.startAt)
+  assert.equal(migrated.studyDate, direct.studyDate)
+  assert.deepEqual(migrated.pauseMsBySegment, [0, ...direct.pauseMsBySegment])
+  assert.equal(migrated.paused?.startedAt, direct.paused?.startedAt)
+  assert.equal(migrated.paused?.segmentIndex, direct.paused!.segmentIndex + 1)
+  const originalView = getTimerView(direct, now)
+  const restoredView = getTimerView(migrated, now)
+  assert.deepEqual(restoredView.rows.slice(1), originalView.rows)
+  assert.equal(restoredView.remainingMs, originalView.remainingMs)
+})
+
 test('저장 후 대기, 진행, 정지 상태를 복원하며 지난 구간을 건너뛴다', () => {
   const original = createSession(start, true)
-  const waiting = reload(original, at('08:30'))
-  assert.equal(getTimerView(waiting, at('08:30')).phase, 'waiting')
+  const waiting = reload(original, at('08:29'))
+  assert.equal(getTimerView(waiting, at('08:29')).phase, 'waiting')
   assert.equal(getTimerView(waiting, start).phase, 'running')
 
   const restored = reload(original, at('16:17'))
@@ -175,10 +264,13 @@ test('저장 후 대기, 진행, 정지 상태를 복원하며 지난 구간을 
 test('자정을 넘기는 시각을 날짜와 함께 표시하고 기기의 현지 시각으로 해석한다', () => {
   const late = at('23:30')
   const rows = buildSchedule(late, true)
-  assert.equal(scheduleTime(rows[0].startAt, late), '23:30')
-  assert.equal(scheduleTime(rows[0].endAt, late), '다음 날 00:50')
-  assert.equal(scheduleTime(rows[16].startAt, late), '다음 날 08:25')
-  assert.equal(scheduleTime(rows[16].endAt, late), '다음 날 08:55')
+  assert.equal(scheduleTime(rows[1].startAt, late), '23:30')
+  assert.equal(scheduleTime(rows[1].endAt, late), '다음 날 00:50')
+  assert.equal(scheduleTime(rows[17].startAt, late), '다음 날 08:25')
+  assert.equal(scheduleTime(rows[17].endAt, late), '다음 날 08:55')
+  const afterMidnight = parseStartAt('2026-12-10', '00:05')!
+  assert.equal(buildSchedule(afterMidnight, false)[0].startAt, at('23:55'))
+  assert.equal(buildSchedule(afterMidnight, false)[0].endAt, afterMidnight)
   assert.equal(parseStartAt(date, '08:40'), new Date(2026, 11, 9, 8, 40).getTime())
   assert.equal(parseStartAt('2028-02-29', '08:40'), new Date(2028, 1, 29, 8, 40).getTime())
   assert.equal(parseStartAt('2026-02-30', '08:40'), null)

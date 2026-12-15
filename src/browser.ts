@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { decodeData, defaultData, reconcileLearningDate, STORAGE_KEY } from './storage.ts'
 import type { AppData } from './storage.ts'
+import { koreanPrepStartAt, stopWarmup } from './timer.ts'
 import type { Session, TimerView } from './timer.ts'
 
 export function useClock() {
@@ -32,6 +33,13 @@ function loadApp() {
   }
 }
 
+function reconcileAppData(data: AppData, now: number): AppData {
+  const current = reconcileLearningDate(data, now)
+  const { session } = current
+  if (session?.warmupStartedAt === undefined || now < koreanPrepStartAt(session.startAt)) return current
+  return { ...current, session: stopWarmup(session) }
+}
+
 export function useAppData(now: number) {
   const [initial] = useState(loadApp)
   const [data, setData] = useState(initial.data)
@@ -49,7 +57,7 @@ export function useAppData(now: number) {
     }
   }, [])
 
-  const save = useCallback(() => persist(latest.current), [persist])
+  const save = useCallback(() => persist(reconcileAppData(latest.current, Date.now())), [persist])
 
   useEffect(() => {
     if (initial.available) persist(latest.current)
@@ -63,13 +71,13 @@ export function useAppData(now: number) {
   }, [persist])
 
   useEffect(() => {
-    replace(reconcileLearningDate(latest.current, now))
+    replace(reconcileAppData(latest.current, now))
   }, [now, replace])
 
   const change = (update: (previous: AppData) => AppData) => {
     const interactionTime = Date.now()
-    const previous = reconcileLearningDate(latest.current, interactionTime)
-    replace(reconcileLearningDate(update(previous), interactionTime))
+    const previous = reconcileAppData(latest.current, interactionTime)
+    replace(reconcileAppData(update(previous), interactionTime))
   }
 
   return { data, change, save, storageAvailable }

@@ -20,6 +20,9 @@
   --prep-from: #EAE3FF;
   --prep-to: #F5F1FF;
   --prep-ink: #7054A8;
+  --warmup-from: #DDF2FF;
+  --warmup-to: #E0F8EF;
+  --warmup-ink: #235E69;
   --pause-from: #FFE3D4;
   --pause-to: #FFF3EB;
   --pause-ink: #A5522E;
@@ -232,6 +235,12 @@ h1, h2, p { margin: 0; }
   --tone-ink: var(--prep-ink);
 }
 
+[data-tone="warmup"] {
+  --tone-from: var(--warmup-from);
+  --tone-to: var(--warmup-to);
+  --tone-ink: var(--warmup-ink);
+}
+
 [data-tone="paused"] {
   --tone-from: var(--pause-from);
   --tone-to: var(--pause-to);
@@ -347,6 +356,7 @@ h1, h2, p { margin: 0; }
 }
 
 .timer-detail strong { color: var(--ink); font-weight: 690; margin-left: 3px; }
+.warmup-elapsed strong { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 
 .pause-info {
   margin-top: 11px;
@@ -499,12 +509,20 @@ h1, h2, p { margin: 0; }
 
 .button svg { flex-shrink: 0; }
 .start-buttons { display: grid; grid-template-columns: 1.38fr 1fr; gap: 9px; }
+.start-buttons .start-direct { grid-column: 1 / -1; }
 .button.primary { color: var(--surface); background: var(--brand); }
 .button.secondary { color: var(--brand); background: var(--brand-soft); border-color: var(--line); }
 .button.secondary:hover { background: var(--study-from); }
 
-.timer-action {
+.timer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
   margin-top: 14px;
+}
+
+.timer-action {
   min-width: min(100%, 168px);
   background: var(--tone-ink);
   color: var(--surface);

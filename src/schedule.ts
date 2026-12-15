@@ -9,6 +9,8 @@ export interface Segment {
   minutes: number
 }
 
+export const KOREAN_PREP: Segment = { id: 'korean-prep', name: '국어 준비', kind: 'prep', minutes: 10 }
+
 const standardSchedule: readonly Segment[] = [
   { id: 'korean', name: '국어', kind: 'study', minutes: 80 },
   { id: 'morning-break', name: '휴식', kind: 'break', minutes: 20 },
@@ -33,6 +35,9 @@ const extendedSchedule: readonly Segment[] = [
   { id: 'language', name: '제2외국어·한문', kind: 'study', minutes: 30 },
 ]
 
+const standardWithKoreanPrep: readonly Segment[] = [KOREAN_PREP, ...standardSchedule]
+const extendedWithKoreanPrep: readonly Segment[] = [KOREAN_PREP, ...extendedSchedule]
+
 export const kindLabels: Record<SegmentKind, string> = {
   study: '공부',
   break: '휴식',
@@ -41,6 +46,7 @@ export const kindLabels: Record<SegmentKind, string> = {
   transition: '전환·준비',
 }
 
-export function getSegments(includeLanguage: boolean): readonly Segment[] {
-  return includeLanguage ? extendedSchedule : standardSchedule
+export function getSegments(includeLanguage: boolean, skipKoreanPrep = false): readonly Segment[] {
+  if (skipKoreanPrep) return includeLanguage ? extendedSchedule : standardSchedule
+  return includeLanguage ? extendedWithKoreanPrep : standardWithKoreanPrep
 }

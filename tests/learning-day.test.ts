@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { learningDate, nextLearningDayChange } from '../src/learning-day.ts'
 import { applySettingsPatch, decodeData, defaultData, reconcileLearningDate } from '../src/storage.ts'
-import { createSession, getTimerView, pauseSession } from '../src/timer.ts'
+import { createSession, getTimerView, pauseSession, startWarmup } from '../src/timer.ts'
 
 const previousEvening = new Date(2026, 11, 31, 23, 30).getTime()
 const beforeCutoff = new Date(2027, 0, 1, 1, 59, 59, 999).getTime()
@@ -44,12 +44,13 @@ test('legacy dates without manual provenance refresh while other settings persis
   assert.equal(decoded.version, stored.version)
 })
 
-test('rollover changes the draft date without disturbing a scheduled, active or paused session', () => {
+test('rollover changes the draft date without disturbing a scheduled, warmup, active or paused session', () => {
   const morning = createSession(new Date(2027, 0, 1, 8, 40).getTime(), true)
+  const warmup = startWarmup(morning, previousEvening)
   const priorDay = createSession(previousEvening, false)
   const paused = pauseSession(priorDay, previousEvening + 5 * 60_000)
 
-  for (const [session, phase] of [[morning, 'waiting'], [priorDay, 'running'], [paused, 'paused']] as const) {
+  for (const [session, phase] of [[morning, 'waiting'], [warmup, 'warmup'], [priorDay, 'running'], [paused, 'paused']] as const) {
     const initial = { ...defaultData(previousEvening), session }
     const after = reconcileLearningDate(initial, cutoff)
     assert.equal(after.settings.date, '2027-01-01')

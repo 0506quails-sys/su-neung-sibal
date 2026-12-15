@@ -40,6 +40,7 @@ export function scheduleTime(timestamp: number, startAt: number): string {
   const day = localDay(timestamp) - localDay(startAt)
   const clock = clockTime(timestamp, new Date(timestamp).getSeconds() !== 0)
   if (day === 0) return clock
+  if (day < 0) return `${day === -1 ? '전날' : `${-day}일 전`} ${clock}`
   return `${day === 1 ? '다음 날' : `${day}일 후`} ${clock}`
 }
 
